@@ -172,6 +172,53 @@ def recommend_imputation_strategies(df: pd.DataFrame, outlier_dict: dict = None)
     return recommendations
 
 
+def analyze_feature_skewness(df: pd.DataFrame) -> dict:
+    """
+    Computes Fisher-Pearson skewness for numeric columns:
+    - Symmetric: |skew| <= 0.5
+    - Moderately Skewed: 0.5 < |skew| <= 1.0
+    - Highly Skewed: |skew| > 1.0
+    Recommends mathematical transformations (Log1p, Sqrt, Yeo-Johnson)
+    to stabilize feature variance and improve model performance.
+    """
+    numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+    skew_info = {}
+    for col in numeric_cols:
+        series = df[col].dropna()
+        if len(series) < 8 or series.nunique() <= 1:
+            continue
+        try:
+            val = float(series.skew())
+            if pd.isna(val):
+                continue
+            val = round(val, 2)
+            if abs(val) <= 0.5:
+                category = "Symmetric (Normal)"
+                recommendation = "None (safe for linear models & standard scaling)"
+            elif 0.5 < abs(val) <= 1.0:
+                category = "Moderately Skewed"
+                recommendation = "Consider Standard/RobustScaler or PowerTransform"
+            else:
+                category = "Highly Skewed"
+                if val > 1.0:
+                    min_val = float(series.min())
+                    if min_val >= 0:
+                        recommendation = "Apply Log1p (np.log1p) or Square Root transform"
+                    else:
+                        recommendation = "Apply Yeo-Johnson power transform (contains negatives)"
+                else:
+                    recommendation = "Apply Reflection transform (max - x) or Yeo-Johnson transform"
+
+            skew_info[col] = {
+                "skew": val,
+                "category": category,
+                "recommendation": recommendation
+            }
+        except Exception:
+            continue
+    return skew_info
+
+
 def profile_dataframe(df: pd.DataFrame) -> str:
     """
     Extracts a full statistical profile from any DataFrame.
@@ -245,6 +292,19 @@ def profile_dataframe(df: pd.DataFrame) -> str:
     else:
         profile.append("  No statistical outliers detected (or zero variance).")
 
+    # Feature Skewness & Transformation Guidance
+    profile.append("\n=== FEATURE SKEWNESS & TRANSFORMATION ADVISOR ===")
+    skew_info = analyze_feature_skewness(df)
+    if skew_info:
+        for col, sinfo in skew_info.items():
+            icon = "⚠️" if sinfo["category"] == "Highly Skewed" else "ℹ️"
+            profile.append(
+                f"  {icon} {col:25s} | Skew: {sinfo['skew']:+.2f} ({sinfo['category']}) "
+                f"-> Recommendation: {sinfo['recommendation']}"
+            )
+    else:
+        profile.append("  No numeric columns suitable for skewness evaluation.")
+
     # Categorical insights
     profile.append("\n=== CATEGORICAL COLUMN INSIGHTS ===")
     cat_cols = df.select_dtypes(
@@ -313,7 +373,7 @@ Analyze it carefully and provide insights in this structure:
 
 3. KEY PATTERNS & INSIGHTS
    - Most interesting statistical observations?
-   - Which numeric columns show high variance or skewness?
+   - Which numeric columns show high variance or skewness? Evaluate the suggested transformations (Log1p vs. Sqrt vs. Yeo-Johnson).
    - What do categorical distributions tell us?
 
 4. POTENTIAL CORRELATIONS & MULTICOLLINEARITY
@@ -1086,6 +1146,15 @@ def run_eda_agent(dataset_file,
         else:
             quality_badge = f"🔴 {quality_score:.1f}% (Needs Work)"
 
+        # Check skewness counts for status banner
+        skew_summary = ""
+        skew_dict = analyze_feature_skewness(df_clean)
+        skew_count = sum(1 for v in skew_dict.values() if v["category"] == "Highly Skewed")
+        if skew_count > 0:
+            skew_summary = f"\n📐 Skewness: ⚠️ {skew_count} highly skewed feature{'s' if skew_count > 1 else ''}"
+        elif skew_dict:
+            skew_summary = "\n📐 Skewness: ✅ Symmetric distributions"
+
         progress(1.0, desc="Done!")
 
         # Build output text
@@ -1093,7 +1162,7 @@ def run_eda_agent(dataset_file,
         target_display = f"\n🎯 Target : {resolved_target}" if resolved_target else ""
         output_text = f"""✅ Dataset: {dataset_name}
 📊 Shape  : {df.shape[0]} rows × {df.shape[1]} columns{target_display}{goal_display}
-🛡️ Health : {quality_badge}
+🛡️ Health : {quality_badge}{skew_summary}
 ⏱️ Runtime: {execution_time_str}
 ⏱️ Status : Analysis Complete!
 
