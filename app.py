@@ -498,10 +498,11 @@ def sanitize_filename(name: str) -> str:
 def generate_visualizations(df: pd.DataFrame,
                             output_dir: str,
                             target_col: str = None,
-                            outlier_info: dict = None) -> list:
+                            outlier_info: dict = None,
+                            skew_info: dict = None) -> list:
     """
-    Auto-generates charts based on column types, outliers, and optional target column.
-    Includes histograms, outlier boxplots, categorical bar charts, correlation heatmap,
+    Auto-generates charts based on column types, outliers, skewness, and optional target column.
+    Includes annotated histograms, outlier boxplots, categorical bar charts, correlation heatmap,
     and target-correlation scatter plot.
     Returns list of saved PNG file paths.
     """
@@ -528,20 +529,51 @@ def generate_visualizations(df: pd.DataFrame,
         hist_cols.remove(target)
         hist_cols.insert(0, target)
 
-    # 1. Histograms for numeric columns (max 6)
+    skew_map = skew_info if skew_info is not None else analyze_feature_skewness(df)
+
+    # 1. Histograms for numeric columns (max 6) with skewness & mean/median markers
     for col in hist_cols[:6]:
         use_color = (
             target and
             col != target and
             df[target].nunique() <= 5
         )
+        if col in skew_map:
+            sdata = skew_map[col]
+            hist_title = f"Distribution of {col} (Skew: {sdata['skew']:+.2f}, {sdata['category']})"
+        else:
+            hist_title = f"Distribution of {col}"
+
         fig = px.histogram(
             df, x=col,
             color  = target if use_color else None,
-            title  = f"Distribution of {col}",
+            title  = hist_title,
             opacity= 0.75,
             barmode= "overlay"
         )
+
+        series = df[col].dropna()
+        if not series.empty:
+            mean_val = float(series.mean())
+            med_val = float(series.median())
+            if pd.notna(mean_val) and pd.notna(med_val):
+                mean_pos = "top right" if mean_val >= med_val else "top left"
+                med_pos = "top left" if mean_val >= med_val else "top right"
+                fig.add_vline(
+                    x=mean_val,
+                    line_dash="dash",
+                    line_color="#1f77b4",
+                    annotation_text=f"Mean: {mean_val:.2f}",
+                    annotation_position=mean_pos
+                )
+                fig.add_vline(
+                    x=med_val,
+                    line_dash="solid",
+                    line_color="#d62728",
+                    annotation_text=f"Median: {med_val:.2f}",
+                    annotation_position=med_pos
+                )
+
         fig.update_layout(template="plotly_white",
                           title_font_size=14)
         safe_col = sanitize_filename(col)
@@ -1107,8 +1139,9 @@ def run_eda_agent(dataset_file,
         progress(0.75, desc="Creating visualizations...")
         charts_dir = tempfile.mkdtemp()
         outliers_dict = compute_iqr_outliers(df_clean)
+        skew_dict = analyze_feature_skewness(df_clean)
         chart_paths = generate_visualizations(
-            df_clean, charts_dir, target_col=resolved_target, outlier_info=outliers_dict)
+            df_clean, charts_dir, target_col=resolved_target, outlier_info=outliers_dict, skew_info=skew_dict)
 
         stage = "generating the PDF report"
         progress(0.9, desc="Generating PDF report...")
@@ -1148,7 +1181,6 @@ def run_eda_agent(dataset_file,
 
         # Check skewness counts for status banner
         skew_summary = ""
-        skew_dict = analyze_feature_skewness(df_clean)
         skew_count = sum(1 for v in skew_dict.values() if v["category"] == "Highly Skewed")
         if skew_count > 0:
             skew_summary = f"\n📐 Skewness: ⚠️ {skew_count} highly skewed feature{'s' if skew_count > 1 else ''}"
