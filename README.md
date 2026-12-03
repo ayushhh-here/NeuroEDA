@@ -2,6 +2,8 @@
 
 <div align="center">
 
+[![CI Checks](https://github.com/ayushhh-here/NeuroEDA/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushhh-here/NeuroEDA/actions/workflows/ci.yml)
+
 **An LLM-powered Exploratory Data Analysis agent — upload any CSV, Excel (.xlsx), or TSV, get instant statistical insights, auto-generated visualizations, cleaned dataset export, and a downloadable PDF report.**
 
 </div>

@@ -1,0 +1,60 @@
+name: CI Checks
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+
+    env:
+      GRADIO_ANALYTICS_ENABLED: "False"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check Python syntax
+        run: python -m py_compile app.py
+
+      - name: Run offline import and profiler smoke test
+        run: |
+          python - <<'EOF'
+          import pandas as pd
+          import app
+
+          df = pd.DataFrame({
+              "age": [22, 25, 29, 31, 35, 28, 24, 30, 120, None],
+              "income": [30000, 32000, 35000, 36000, 38000, 34000, 31000, 35500, 400000, 33000],
+              "city": ["A", "B", "A", "C", "B", "A", "C", "B", "A", "B"],
+          })
+
+          profile = app.profile_dataframe(df)
+          assert "DATASET OVERVIEW" in profile
+          assert "FEATURE SKEWNESS" in profile
+
+          outliers = app.compute_iqr_outliers(df)
+          assert "age" in outliers and "income" in outliers
+
+          skew = app.analyze_feature_skewness(df)
+          assert skew["income"]["category"] == "Highly Skewed"
+
+          recs = app.recommend_imputation_strategies(df, outliers)
+          assert "age" in recs
+
+          print("All offline smoke checks passed!")
+          EOF
