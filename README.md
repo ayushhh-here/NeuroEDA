@@ -2,9 +2,13 @@
 
 <div align="center">
 
+<br/>
+
+> **An automated Exploratory Data Analysis agent built with Python, Pandas, Plotly, Gradio, and Llama 3.1**
+
 [![CI Checks](https://github.com/ayushhh-here/NeuroEDA/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushhh-here/NeuroEDA/actions/workflows/ci.yml)
 
-**An LLM-powered Exploratory Data Analysis agent — upload any CSV, Excel (.xlsx), or TSV, get instant statistical insights, auto-generated visualizations, cleaned dataset export, and a downloadable PDF report.**
+<br/>
 
 </div>
 
@@ -12,63 +16,89 @@
 
 ## What is NeuroEDA?
 
-Data Scientists and Analysts spend 40–60% of their time on Exploratory Data Analysis — writing the same profiling code for every new dataset, manually creating charts, manually writing summary reports. It's repetitive, it's tedious, and it's the same work every single time.
+Data Scientists and Analysts spend 40–60% of their time on Exploratory Data Analysis — writing the same profiling boilerplate for every new dataset, checking nulls and outliers by hand, plotting distributions, and copying numbers into summary reports.
 
-NeuroEDA automates the entire EDA pipeline. You upload a CSV file, click Analyze, and NeuroEDA runs a full statistical profile, generates visualizations automatically, passes the results to a NVIDIA-hosted Llama 3.1 API for AI-powered narrative insights, generates testable business hypotheses, and exports everything to a professionally formatted PDF report.
+Most LLM data tools either ask the model to hallucinate insights from a handful of sample rows or skip deterministic statistical checks altogether.
 
-Zero code. Seconds, not hours.
+NeuroEDA is my ground-up implementation of an empirical-first EDA pipeline — built with Python, Pandas, Plotly, Gradio, `fpdf2`, and NVIDIA's Llama 3.1 API. Every uploaded CSV, Excel, or TSV file goes through a deterministic statistical profiler first (IQR outliers, Fisher-Pearson skewness, multicollinearity, imputation recommendations, and a data quality score), and only those verified numbers are grounded into the LLM prompt for narrative insights, testable hypotheses, annotated visualizations, and multi-format exports.
 
 ---
 
-## How It Works
+## Architecture
 
 ```
-┌──────────────────────────────────────────────────────┐
-│                   Gradio Web UI                      │
-│                  (upload CSV file)                    │
-└──────────────────────────┬───────────────────────────┘
-                           │
-                           ▼
-┌──────────────────────────────────────────────────────┐
-│              Data Profiler                           │
-│   Pandas + NumPy                                     │
-│   — schema detection (dtypes, nulls, cardinality)    │
-│   — distribution analysis (describe() stats)         │
-│   — correlation matrix                               │
-│   — duplicate row detection                          │
-└──────────────────────────┬───────────────────────────┘
-                           │
-              ┌────────────┴────────────┐
-              ▼                         ▼
-┌──────────────────────┐    ┌────────────────────────────┐
-│  Visualization       │    │  LLM Insight Generator     │
-│  Engine (Plotly)     │    │  NVIDIA API + Llama 3.1 8B │
-│  — histograms        │    │  — 5-section analysis      │
-│  — outlier boxplots  │    │  — pattern identification  │
-│  — correlation hmap  │    │  — anomaly commentary      │
-│  — bar charts        │    │  — 5 business hypotheses   │
-│  — scatter plot      │    └────────────────────────────┘
-│    (vs target col)   │                │
-└──────────────────────┘                │
-              │                         │
-              └────────────┬────────────┘
-                           ▼
-┌──────────────────────────────────────────────────────┐
-│              PDF Report Generator                    │
-│              fpdf2                                   │
-│   — statistical summary                              │
-│   — embedded chart images (kaleido export)           │
-│   — AI narrative sections                            │
-│   — hypothesis list                                  │
-└──────────────────────────┬───────────────────────────┘
-                           │
-                           ▼
-                  📄 Downloadable PDF Report
+                      ┌──────────────────────────┐
+   Dataset Upload ─▶  │        Gradio UI         │
+   (CSV/XLSX/TSV)     │  (Instant preview, types,│
+                      │   target picker & reset) │
+                      └────────────┬─────────────┘
+                                   │  Click "Analyze My Dataset"
+                                   ▼
+                      ┌──────────────────────────┐
+                      │   Deterministic Profiler │
+                      │     (Pandas + NumPy)     │
+                      │                          │
+                      │  schema & imputation rec │
+                      │  IQR outliers & skewness │
+                      │  correlations & r>=0.80  │
+                      └────────────┬─────────────┘
+                                   │  serialized statistical profile
+                                   ▼
+                      ┌──────────────────────────┐
+                      │  NVIDIA Llama 3.1 8B API │
+                      │                          │
+                      │  1. 5-section insights   │
+                      │  2. 5 business hypotheses│
+                      └────────────┬─────────────┘
+                                   │
+                    ┌──────────────┴──────────────┐
+                    ▼                             ▼
+     ┌──────────────────────────┐   ┌──────────────────────────┐
+     │   Visualization Engine   │   │     Multi-Format Export  │
+     │    (Plotly + Kaleido)    │   │     (fpdf2 + CSV + MD)   │
+     │                          │   │                          │
+     │  skewness histograms     │   │  formatted PDF report    │
+     │  IQR outlier boxplots    │──▶│  cleaned CSV (IDs drop)  │
+     │  heatmap & OLS scatter   │   │  raw Markdown summary    │
+     └──────────────────────────┘   └──────────────────────────┘
 ```
 
-*This shows the logical data flow. In the actual pipeline the two LLM calls (insights,
-then hypotheses) run one after another, followed by chart generation and finally the
-PDF — everything is sequential, not parallelized.*
+**Deterministic statistics first. Grounded AI narration second. Zero hallucinated metrics.**
+
+```mermaid
+flowchart LR
+    User([User Upload]) -->|CSV / XLSX / TSV| UI["Gradio Web UI<br/>(Instant Preview + Target Picker)"]
+    UI -->|df_clean| PROF["Statistical Profiler<br/>(IQR, Skewness, Correlations, Imputation)"]
+    PROF -->|profile text| LLM1["NVIDIA Llama 3.1<br/>(5-Section EDA Insights)"]
+    LLM1 -->|profile + insights| LLM2["NVIDIA Llama 3.1<br/>(5 Business Hypotheses)"]
+    PROF -->|outliers + skew_dict| VIZ["Plotly + Kaleido<br/>(Histograms, Boxplots, Heatmap, OLS Scatter)"]
+    LLM2 --> EX["Export Layer"]
+    VIZ -->|PNG charts| EX
+    EX --> PDF[(PDF Report)]
+    EX --> CSV[(Cleaned CSV)]
+    EX --> MD[(Markdown Summary)]
+```
+
+| Stage | Engine / Tool | Role |
+|---|---|---|
+| Instant Preview (`preview_dataset`) | Pandas + Gradio | Runs immediately on file upload — calculates rows, columns, missing-cell %, memory footprint, 0–100% Data Quality Score, 5-row raw preview, column data types accordion, and auto-populates the target column dropdown. |
+| Statistical Profiler (`profile_dataframe`) | Pandas + NumPy | Computes numeric summary stats, missing-value imputation recommendations, Tukey's IQR outlier bounds, Fisher-Pearson skewness & transform advice, top correlations, multicollinearity pairs (`|r| >= 0.80`), categorical cardinality, and duplicate counts. |
+| AI Insights & Hypotheses | OpenAI SDK + NVIDIA NIM (`meta/llama-3.1-8b-instruct`) | Two sequential LLM calls grounded strictly in the serialized statistical profile, optional target column, and user-supplied business goal. |
+| Visualization Engine (`generate_visualizations`) | Plotly Express + `statsmodels` + `kaleido` | Renders up to 6 skewness-annotated histograms (with Mean/Median vertical markers), up to 4 IQR outlier boxplots, up to 3 categorical bar charts, a correlation heatmap, and a target-correlation OLS scatter plot. |
+| Report & Data Export (`generate_pdf_report`) | `fpdf2` + Python I/O | Packages everything into a styled PDF report (with wide numeric grid tables and embedded PNGs), a cleaned CSV (identifier columns dropped), and a `.md` summary file. |
+
+> Notice that the stages inside `run_eda_agent()` execute **sequentially** (`profiling -> LLM insights -> LLM hypotheses -> chart rendering -> PDF/CSV/MD export`), so `gr.Progress()` reports exact stage progress and any exception surfaces the exact failing stage (`Error while <stage>`).
+
+**Why deterministic profiling before calling the LLM?**
+Sending raw CSV rows directly to an LLM breaks down quickly: context limits overflow on medium datasets, token costs spike, and models routinely miscalculate means, quartiles, and correlations. By computing exact statistics in Pandas/NumPy first and injecting the serialized profile into the prompt, Llama 3.1 acts as an analytical narrator over verified numbers rather than a calculator.
+
+**Why NVIDIA NIM (`meta/llama-3.1-8b-instruct`) with the `openai` SDK?**
+NVIDIA hosts open-weight models behind an OpenAI-compatible REST endpoint (`https://integrate.api.nvidia.com/v1`), allowing the standard `openai` Python client to work by swapping `base_url` and `api_key`. Keeping `api_key = NVIDIA_API_KEY or "not_set"` also lets the Gradio UI and offline profiler tests initialize cleanly without crashing if a developer hasn't exported a key yet.
+
+**Why Plotly + Kaleido + `fpdf2` instead of static Matplotlib?**
+Plotly Express produces cleaner defaults (`plotly_white`), supports built-in `statsmodels` OLS trendlines for target scatter plots, and exports crisp PNGs via `kaleido==0.2.1` that `fpdf2` embeds directly alongside real `pdf.table()` grid tables.
+
+> **Reliability Note (SOLVED):** Real-world Kaggle/enterprise files routinely broke early versions with `UnicodeDecodeError`, `statsmodels` OLS crashes on NaN slices, illegal chart filenames from column names like `Price/SqFt`, or `fpdf2` Latin-1 encoding errors on LLM Unicode punctuation. `load_dataset_safely()` now chains `utf-8 -> latin1 -> cp1252`, scatter plots filter NaNs and require `>= 3` non-constant points before fitting OLS, `sanitize_filename()` strips unsafe path characters, and `sanitize_for_pdf()` normalizes Unicode arrows/dashes/checkmarks before PDF output.
 
 ---
 
@@ -76,43 +106,38 @@ PDF — everything is sequential, not parallelized.*
 
 | Feature | Description |
 |---|---|
-|  Instant Dataset Preview | Automatic health-check cards (rows, cols, missing values, memory, and 0–100% data quality score rating) and interactive 5-row raw data preview immediately upon upload |
-|  Column Data Types Panel | Collapsible schema inspector in preview displaying inferred data types for every column in the uploaded dataset |
-|  One-Click Reset & Clear | Dedicated reset button to immediately wipe uploaded files, preview cards, target configuration, and analysis outputs without reloading |
-|  Automated Statistical Profile | Schema detection, null analysis, distributions, cardinality, correlations, duplicate row count |
-|  Missing Value Strategy Recommender | Statistical imputation guidance per feature (Mean vs. outlier-robust Median vs. Mode vs. Drop for ≥50% nulls) |
-|  Multicollinearity Risk Detection | Automated identification of highly correlated feature pairs (|r| ≥ 0.80) with redundancy and variance inflation warnings |
-|  Execution Telemetry & Benchmarking | Wall-clock pipeline runtime tracking stamped on the status banner and PDF cover page |
-|  Statistical Outlier Engine | Empirical Tukey's IQR rule (1.5 × IQR) calculating exact outlier counts, percentages, and normal range bounds per numeric feature |
-|  Feature Skewness Advisor | Automated Fisher-Pearson skewness analysis with mathematical transformation guidance (Log1p, Sqrt, Yeo-Johnson) for non-normal features |
-|  AI-Powered Insights | 5-section narrative analysis generated by NVIDIA Llama 3.1 8B, grounded in empirical IQR outlier statistics, correlations, and business recommendations |
-|  Smart Visualizations | Histograms (annotated with skewness scores and Mean/Median markers), outlier boxplots, correlation heatmap, bar charts, and a target-correlation scatter plot — auto-selected by data type, outliers, and target column |
-|  Dynamic Target Selection | Select any target column directly from the UI dropdown upon upload to customize predictive insights, class color-coding, and regression scatter plots |
-|  Hypothesis Generation | 5 testable, domain-relevant business hypotheses per dataset |
-|  Multi-Format Exports (PDF, CSV, MD) | Download a formatted PDF report with charts, preprocessed clean CSV ready for modeling, and raw Markdown summary (.md) for note-taking |
-|  No-Code Web UI | Gradio interface — upload a file and click Analyze, no Python knowledge needed |
-
-> **Note:** Target-aware coloring and scatter plots adapt to whichever column you select from the **Target Column** dropdown in the UI (or auto-detect common names like `Survived`, `SalePrice`, or `target` if left on auto). For numeric targets, an OLS regression scatter plot is plotted against the most correlated feature with automatic missing-value filtering and filename sanitization.
->
-> **Note:** To keep reports readable, the visualization engine caps itself at histograms for the first 6 numeric columns, outlier boxplots for up to 4 columns with detected anomalies, and bar charts for the first 3 low-cardinality categorical columns (≤15 unique values). On wide datasets (e.g. House Prices' 79 feature columns) this means only a subset gets its own chart — the full statistical profile and correlation heatmap still cover every numeric column.
+| Instant dataset preview | Health-check cards (rows, columns, missing cells, memory, 0–100% quality rating) and 5-row preview immediately upon file upload |
+| Column data types panel | Collapsible schema inspector displaying inferred Pandas dtypes for every column right inside the preview panel |
+| Multi-format ingestion | Reads `.csv`, `.xlsx`, `.xls`, `.tsv`, and `.tab` files with automatic `utf-8 -> latin1 -> cp1252` encoding fallback |
+| Dynamic target selection | Auto-populates a target column dropdown on upload (with smart auto-detection for `Survived`, `SalePrice`, `target`) to drive coloring and scatter trends |
+| Goal-conditioned analysis | Optional business goal input steers both the 5-section LLM narrative insights and the 5 generated hypotheses |
+| Data quality health score | Computes a 0–100% score penalized by missingness (`1.5x`) and duplicate rows (`2.0x`), rendered in preview, status banner, and reports |
+| Missing value recommender | Suggests per-column imputation strategies: Drop/flag (`>= 50%` missing), outlier-robust Median, Mean, or Mode |
+| Statistical outlier engine | Applies Tukey's `1.5 x IQR` rule to report exact outlier counts, percentages, IQR values, and normal range bounds per numeric feature |
+| Multicollinearity detection | Flags highly correlated feature pairs (`|r| >= 0.80` High, `|r| >= 0.90` Severe) with PCA/pruning guidance |
+| Feature skewness advisor | Computes Fisher-Pearson skewness and recommends `np.log1p`, `sqrt`, reflection, or Yeo-Johnson transforms for skewed distributions |
+| Skewness-annotated histograms | Numeric histograms include skewness scores in titles plus non-overlapping dashed Mean and solid Median vertical reference lines |
+| Outlier boxplots & heatmaps | Auto-generates IQR outlier boxplots (top 4 anomalous columns), categorical bar charts (low-cardinality), correlation heatmap, and OLS target scatter plot |
+| Multi-format exports | Downloads a structured PDF report (with cover telemetry & grid stats tables), cleaned CSV (identifier columns dropped), and raw `.md` summary |
+| Execution runtime telemetry | Tracks wall-clock pipeline execution via `time.perf_counter()` and stamps runtime on the status banner and PDF cover page |
+| One-click reset | Dedicated `Reset All` button clears uploaded files, preview panels, target dropdowns, insights, charts, and download links without reloading |
+| CI/CD pipeline | GitHub Actions workflow checking dependency installation, Python syntax compilation, and offline profiler smoke assertions on every push |
 
 ---
 
 ## Tech Stack
 
-| Library | Version | Purpose |
+| Layer | Technology | Why This Choice |
 |---|---|---|
-| `openai` | ≥1.0.0 | NVIDIA API client (compatible endpoint) |
-| `pandas` | ≥1.5.0 | Data loading, cleaning, and statistical profiling |
-| `numpy` | ≥1.23.0 | Numerical operations and array manipulation |
-| `plotly` | ≥5.0.0 | Interactive and exportable chart generation |
-| `statsmodels` | ≥0.14.0 | Powers the OLS trendline on the target-correlation scatter plot |
-| `fpdf2` | ≥2.7.6 | PDF report generation and layout (incl. grid tables) |
-| `gradio` | ≥4.0.0 | Web UI — file upload, output display (tested through 6.x) |
-| `kaleido` | 0.2.1 | Exports Plotly charts to PNG for PDF embedding |
-| `openpyxl` | ≥3.1.0 | Reads Excel (.xlsx / .xls) spreadsheet workbooks |
+| Runtime | Python 3.10+ | Standard ecosystem for data profiling, statistical analysis, and LLM tooling |
+| Web UI | Gradio (`>=4.0.0`) | Rapid interactive file upload, progress bars, tabbed gallery/exports, and instant preview callbacks without frontend boilerplate |
+| Data & Stats | Pandas + NumPy | Fast tabular ingestion, `describe()`, IQR quantiles, Fisher-Pearson skewness, and correlation matrices |
+| LLM Client | OpenAI SDK (`>=1.0.0`) + NVIDIA NIM | Connects to NVIDIA's OpenAI-compatible endpoint hosting `meta/llama-3.1-8b-instruct` |
+| Visualization | Plotly Express + `statsmodels` + `kaleido==0.2.1` | High-clarity charts, OLS regression trendlines, and reliable PNG rendering for PDF embedding |
+| PDF Generation | `fpdf2` (`>=2.7.6`) | Pure-Python PDF builder with custom headers/footers, embedded charts, and structured `pdf.table()` grids |
+| Spreadsheets | `openpyxl` (`>=3.1.0`) | Enables `.xlsx` and `.xls` Excel workbook support alongside CSV and TSV |
 
-> **Note:** `kaleido` is pinned to `0.2.1` on purpose — later `1.x` releases changed the export API in a way that breaks `fig.write_image()` as used here. On Apple Silicon Macs, `0.2.1` can occasionally have install friction; if `pip install` fails for `kaleido` specifically, try `pip install kaleido==0.2.1 --no-cache-dir` or install it in a fresh virtual environment.
+> **Note:** `kaleido` is intentionally pinned to `0.2.1` in `requirements.txt` because newer `1.x` releases changed the static image export API required by `fig.write_image()`. On Apple Silicon Macs, if `pip` hits build friction, run `pip install kaleido==0.2.1 --no-cache-dir` inside a fresh virtual environment.
 
 ---
 
@@ -121,11 +146,19 @@ PDF — everything is sequential, not parallelized.*
 ```
 NeuroEDA/
 │
-├── app.py                        # Main application — Gradio UI + full EDA pipeline
-├── NeuroEDA-nvidia-api.ipynb     # Jupyter notebook — experimentation and prototyping
-├── requirements.txt              # All Python dependencies
+├── .github/workflows/
+│   └── ci.yml                      # GitHub Actions CI (install, py_compile, offline profiler smoke test)
+│
+├── assets/
+│   ├── gradio-ui.png               # Gradio web interface screenshot
+│   ├── sample-charts.png           # Sample Plotly visualizations (histogram, boxplot, heatmap, bar)
+│   └── smoke-checks.svg            # CI syntax & offline profiler check output preview
+│
+├── app.py                          # Main application — profiler, LLM calls, Plotly charts, PDF/CSV/MD export, Gradio UI
+├── NeuroEDA-nvidia-api.ipynb       # Original Jupyter notebook used for experimentation and prototyping
+├── requirements.txt                # Python dependencies (incl. pinned kaleido==0.2.1)
 ├── .gitignore
-├── LICENSE                       # MIT
+├── LICENSE                         # MIT
 └── README.md
 ```
 
@@ -135,8 +168,8 @@ NeuroEDA/
 
 ### Prerequisites
 
-- Python 3.10+
-- An NVIDIA API key : get one free at [build.nvidia.com](https://build.nvidia.com)
+- Python 3.10+ (CI runs on Python 3.11)
+- A free NVIDIA API key from [build.nvidia.com](https://build.nvidia.com)
 
 ### 1. Clone the repository
 
@@ -151,7 +184,9 @@ cd NeuroEDA
 pip install -r requirements.txt
 ```
 
-### 3. Set your NVIDIA API key
+### 3. Configure environment variables
+
+Set your NVIDIA API key in the terminal before launching the app:
 
 ```bash
 # Linux / macOS
@@ -161,100 +196,148 @@ export NVIDIA_API_KEY="nvapi-xxxxxxxxxxxx"
 $env:NVIDIA_API_KEY="nvapi-xxxxxxxxxxxx"
 ```
 
-### 4. Run the app
+| Variable | Default | Where | Purpose |
+|---|---|---|---|
+| `NVIDIA_API_KEY` | `""` (`"not_set"` fallback for UI boot) | `app.py` | Authenticates requests to NVIDIA NIM (`meta/llama-3.1-8b-instruct`) |
+| `GRADIO_ANALYTICS_ENABLED` | `"False"` (in CI) | `.github/workflows/ci.yml` | Disables Gradio telemetry during automated CI runs |
+
+---
+
+## Running the Project
+
+Launch the Gradio web server from the repository root:
 
 ```bash
 python app.py
 ```
 
-Gradio will print a local URL — open it in your browser.
+Open the local URL printed by Gradio (typically `http://127.0.0.1:7860`) and follow the flow:
 
----
+1. **Upload** any `.csv`, `.xlsx`, `.xls`, `.tsv`, or `.tab` dataset — the **Instant Dataset Preview & Health Check** panel immediately displays shape, missing cells, memory usage, quality score, the first 5 rows, and column dtypes.
+2. *(Optional)* Pick a **Target Column** from the dynamically populated dropdown (or keep auto-detection) and enter a domain-specific **Analysis Goal**.
+3. Click **Analyze My Dataset** to run the pipeline.
+4. Explore results across three tabs:
+   - **Insights & Profile** — status banner (with quality score, skewness summary, and runtime), full statistical profile, 5-section AI analysis, and 5 business hypotheses.
+   - **Visualizations** — gallery of generated histograms, outlier boxplots, bar charts, correlation heatmap, and OLS target scatter plot.
+   - **Export & Downloads** — download the **PDF Report**, **Cleaned CSV** (`id` / `passengerid` dropped), or **Markdown Summary (`.md`)**.
+5. Click **Reset All** anytime to clear all inputs, previews, and outputs back to default.
 
-## How to Use
+![NeuroEDA Gradio Web UI](assets/gradio-ui.png)
 
-1. Open the Gradio UI in your browser
-2. Upload any CSV file (tested with Titanic, House Prices, customer datasets)
-3. *(Optional)* Enter a custom **Analysis Goal** (e.g. *"Focus on customer churn drivers"*)
-4. Click **Analyze**
-5. Review the statistical profile, charts, and AI insights rendered in the UI
-6. Download the PDF report with the full analysis
+**Sample Auto-Generated Visualizations** (skewness-annotated histogram with Mean/Median lines, IQR outlier boxplot, correlation heatmap, and target-grouped bar chart):
 
----
+![Auto-Generated Visualizations](assets/sample-charts.png)
 
-## Datasets Tested
+### Datasets Tested & Typical Use Cases
 
-| Dataset | Rows | Columns | Domain |
+| Dataset | Rows × Columns | Task Type | Notes |
 |---|---|---|---|
-| Titanic | 891 | 12 | Survival analysis - binary classification |
-| House Prices (Kaggle) | 1,460 | 81 | Real estate - regression |
+| Titanic | 891 × 12 | Binary Classification | Auto-detects `Survived`; flags skewed `Fare`, `Age` outliers & missing-value imputation |
+| House Prices (Kaggle) | 1,460 × 81 | Regression | Auto-detects `SalePrice`; renders wide stats grid table in PDF and caps per-column charts cleanly |
+| Netflix Shows | ~8,800 × 12 | Categorical / Mixed | Exercises encoding fallbacks, categorical value counts, and missingness recommendations |
 
-Both datasets are publicly available on Kaggle. Any well-formed CSV file will work; datasets without a `Survived`/`SalePrice`/`target` column will get the full profile and charts minus target-based coloring (see note under Features).
-
----
-
-## Real-World Applications
-
-| Industry | Use Case |
-|---|---|
-|  Banking | Auto-profile loan applicant data before model development |
-|  Healthcare | Instant analysis of patient records or clinical trial results |
-|  E-Commerce | Understand customer purchasing behavior and segmentation |
-|  Marketing | Profile campaign performance and channel attribution |
-|  Education | Analyze student performance and engagement data |
+> **Chart Cap Note:** To keep galleries and PDF reports readable on wide datasets (like House Prices' 80+ columns), the visualization engine caps per-column plots to the first **6** numeric histograms, top **4** outlier-heavy boxplots, and first **3** low-cardinality (`<= 15` unique) categorical bar charts. The statistical profile and correlation heatmap still evaluate all numeric columns.
 
 ---
 
-## LLM Integration — How It Works
+## Running Checks & Tests
 
-NeuroEDA uses NVIDIA's API endpoint, which is OpenAI-compatible. The `openai` Python library makes the API call; you just swap the `base_url` to NVIDIA's endpoint and use your NVIDIA API key instead.
+Verify syntax compilation and run the same offline profiler & UI import smoke test used by GitHub Actions (no `NVIDIA_API_KEY` required):
 
-The model used is **Meta Llama 3.1 8B Instruct** ; a capable open-weight model that NVIDIA hosts and makes available with a free-tier API. The statistical profile from Pandas is serialized and injected into the prompt as context, so the model generates insights grounded in your actual data rather than hallucinating generic observations.
+```bash
+python -m py_compile app.py
 
-Each call generates:
-- Overview of the dataset
-- Key statistical observations
-- Detected patterns and correlations
-- Anomalies and outlier commentary (grounded in empirical IQR outlier calculations and treatment recommendations)
-- 5 testable business hypotheses
+python - <<'EOF'
+import pandas as pd
+import app
+
+df = pd.DataFrame({
+    "age": [22, 25, 29, 31, 35, 28, 24, 30, 120, None],
+    "income": [30000, 32000, 35000, 36000, 38000, 34000, 31000, 35500, 400000, 33000],
+    "city": ["A", "B", "A", "C", "B", "A", "C", "B", "A", "B"],
+})
+
+profile = app.profile_dataframe(df)
+assert "DATASET OVERVIEW" in profile
+assert "FEATURE SKEWNESS" in profile
+
+outliers = app.compute_iqr_outliers(df)
+assert "age" in outliers and "income" in outliers
+
+skew = app.analyze_feature_skewness(df)
+assert skew["income"]["category"] == "Highly Skewed"
+
+recs = app.recommend_imputation_strategies(df, outliers)
+assert "age" in recs
+print("All offline smoke checks passed!")
+EOF
+```
+
+![NeuroEDA Offline Smoke Checks](assets/smoke-checks.svg)
 
 ---
 
-## Why I Built This
+## What I Learned Building This
 
-I'm targeting data analyst and data science roles. I wanted to build something that demonstrates the full pipeline — not just model training, but the messy real-world work that comes before it: understanding raw data, profiling it, visualizing it, and communicating findings.
+**Grounding LLMs with deterministic statistics**
+Prompting an LLM directly with sample CSV rows leads to plausible-sounding hallucinations. Computing exact quartiles, IQR bounds, Fisher-Pearson skewness, and Pearson correlations in Pandas first — then feeding that structured text profile to Llama 3.1 — turned the model into a reliable analytical explainer instead of a flaky calculator.
 
-This project gave me hands-on experience with:
-- Building end-to-end LLM-powered pipelines (prompt engineering, structured output, API integration)
-- Automated visualization — choosing the right chart type based on column dtype programmatically
-- PDF report generation for business use cases
-- Building usable AI data apps with Gradio that non-technical users can actually run
+**Handling messy real-world encodings and file paths**
+Real datasets rarely arrive as clean UTF-8 CSVs. Files fail with `UnicodeDecodeError` (requiring a `utf-8 -> latin1 -> cp1252` fallback chain), contain double extensions like `2024.csv.backup.csv` (breaking naive `.replace(".csv", "")` instead of `os.path.splitext`), or include column names like `Price/SqFt` that silently crash `fig.write_image()` unless sanitized into safe filenames first.
+
+**PDF typography and wide-table layout pitfalls**
+Dumping `df.describe().to_string()` into `fpdf2`'s `multi_cell` wraps horribly once a dataset has more than ~5 numeric columns, and core Helvetica throws or prints `?` on LLM-generated Unicode arrows (`→`), smart quotes, and emojis. Splitting numeric stats out into a real `pdf.table()` grid and mapping Unicode characters via `sanitize_for_pdf()` fixed both issues cleanly.
+
+**Guardrails around statistical edge cases**
+Passing NaNs or constant columns into `px.scatter(..., trendline="ols")` throws `statsmodels` fitting errors, and running `.mean()` on string target columns throws `TypeError`. Explicitly checking numeric types, dropping NaN pairs, and verifying `>= 3` non-constant points before enabling OLS trendlines prevented runtime crashes on arbitrary user uploads.
+
+**Gradio UX ergonomics and stage-aware error reporting**
+Users shouldn't wait 20 seconds just to see if their file uploaded properly or wonder where a run failed if an API rate limit hits. Adding instant upload previews (`preview_dataset`), stage-tagged exception messages (`stage = "..."`), `time.perf_counter()` telemetry, and a one-click `Reset All` handler made the app feel like a cohesive tool rather than a wrapper script.
+
+---
+
+## Known Limitations
+
+Being upfront about what this project doesn't do (yet), rather than overstating it:
+
+- ~~No deterministic outlier detection in the profiler~~ **[SOLVED]**: Added Tukey's `1.5 x IQR` engine computing outlier counts, percentages, and bounds, fed into both the LLM prompt and boxplots.
+- ~~Hardcoded target column detection (`Survived`, `SalePrice`, `target`)~~ **[SOLVED]**: Added a dynamic target dropdown populated on upload while retaining auto-detection as a fallback.
+- ~~CSV-only upload support~~ **[SOLVED]**: Added `.xlsx`, `.xls`, `.tsv`, and `.tab` ingestion with multi-encoding fallbacks.
+- ~~No automated CI checks~~ **[SOLVED]**: Added a GitHub Actions workflow checking dependency installs, `py_compile`, and offline profiler smoke checks on every push.
+- Sequential LLM calls (`insights` then `hypotheses`) run one after another rather than concurrently, adding noticeable wall-clock latency depending on NVIDIA API response times.
+- `app.py` is currently structured as a single ~1,400-line module; splitting profiling, charting, PDF generation, and UI into separate modules would improve maintainability.
+- No persistent database or analysis history across browser refreshes — exports live in temporary directories for the current session only.
+- CI currently runs an inline smoke script rather than a dedicated `pytest` suite covering chart generation and PDF export end-to-end.
 
 ---
 
 ## Roadmap
 
-- [x] User-provided analysis goal (free-text prompt that conditions the LLM insights and hypotheses)
-- [x] Statistical (IQR / z-score) outlier detection in the profiler, not just LLM-inferred commentary
-- [ ] Box plots and pairplots in the visualization engine
-- [ ] User-selectable target column via dropdown (instead of a fixed name list)
-- [x] Support for Excel (.xlsx) and TSV file uploads
-- [ ] Deploy on HuggingFace Spaces for public access
-- [ ] Time-series analysis module with trend detection
-- [ ] SQL database connection support
-- [ ] Multi-dataset comparison and diff analysis
-- [ ] Export to HTML report format
+- [x] User-provided analysis goal (free-text prompt conditioning LLM insights & hypotheses)
+- [x] Statistical IQR outlier engine + boxplot visualizations
+- [x] Dynamic target column dropdown selector populated on upload
+- [x] Support for Excel (`.xlsx`/`.xls`) and TSV file uploads with encoding fallbacks
+- [x] Data quality health score, missing-value imputation recommender, multicollinearity risk alerts, and feature skewness advisor
+- [x] Cleaned CSV and Markdown (`.md`) summary exports alongside the PDF report
+- [x] CI/CD pipeline with GitHub Actions
+- [ ] Dedicated `pytest` unit & integration test suite (`tests/`)
+- [ ] Modularize `app.py` into `profiler/`, `viz/`, `export/`, and `ui/` packages
+- [ ] Deploy live demo on Hugging Face Spaces
+- [ ] Time-series detection & trend decomposition module
+- [ ] Interactive HTML report export alongside PDF
 
 ---
 
-## 📄 License
+## License
 
-MIT — see [LICENSE](./LICENSE) for details.
+MIT — use it, fork it, break it, learn from it. See [LICENSE](./LICENSE) for details.
 
 ---
 
 <div align="center">
-Built by <a href="https://github.com/ayushhh-here">ayushhh-here</a> · 3rd year B.Tech · NIT Agartala
 
-cheers !!!
+Built by [ayushhh-here](https://github.com/ayushhh-here) · 3rd year B.Tech · NIT Agartala
+
+*cheers !!!*
+
 </div>
