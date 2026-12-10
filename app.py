@@ -1402,4 +1402,13 @@ with gr.Blocks(
     """)
 
 if __name__ == "__main__":
-    demo.launch()
+    is_hosted = bool(os.environ.get("SPACE_ID") or os.environ.get("PORT"))
+    demo.launch(
+        server_name=os.environ.get(
+            "GRADIO_SERVER_NAME",
+            "0.0.0.0" if is_hosted else "127.0.0.1",
+        ),
+        server_port=int(
+            os.environ.get("PORT", os.environ.get("GRADIO_SERVER_PORT", 7860))
+        ),
+    )

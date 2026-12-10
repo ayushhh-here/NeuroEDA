@@ -157,6 +157,7 @@ NeuroEDA/
 ├── app.py                          # Main application — profiler, LLM calls, Plotly charts, PDF/CSV/MD export, Gradio UI
 ├── NeuroEDA-nvidia-api.ipynb       # Original Jupyter notebook used for experimentation and prototyping
 ├── requirements.txt                # Python dependencies (incl. pinned kaleido==0.2.1)
+├── packages.txt                    # System apt libs for headless Kaleido PNG export on Linux/Spaces
 ├── .gitignore
 ├── LICENSE                         # MIT
 └── README.md
@@ -200,6 +201,8 @@ $env:NVIDIA_API_KEY="nvapi-xxxxxxxxxxxx"
 |---|---|---|---|
 | `NVIDIA_API_KEY` | `""` (`"not_set"` fallback for UI boot) | `app.py` | Authenticates requests to NVIDIA NIM (`meta/llama-3.1-8b-instruct`) |
 | `GRADIO_ANALYTICS_ENABLED` | `"False"` (in CI) | `.github/workflows/ci.yml` | Disables Gradio telemetry during automated CI runs |
+| `PORT` / `GRADIO_SERVER_PORT` | `7860` | `app.py` | Port override for Hugging Face Spaces, Render, or Docker hosting |
+| `SPACE_ID` | unset locally | `app.py` | Auto-switches `server_name` to `0.0.0.0` when hosted on Hugging Face Spaces |
 
 ---
 
