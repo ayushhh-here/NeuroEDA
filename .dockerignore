@@ -1,0 +1,9 @@
+.git
+.github
+__pycache__
+*.pyc
+.env
+assets
+*.ipynb
+README.md
+LICENSE

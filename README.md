@@ -158,6 +158,8 @@ NeuroEDA/
 ├── NeuroEDA-nvidia-api.ipynb       # Original Jupyter notebook used for experimentation and prototyping
 ├── requirements.txt                # Python dependencies (incl. pinned kaleido==0.2.1)
 ├── packages.txt                    # System apt libs for headless Kaleido PNG export on Linux/Spaces
+├── Dockerfile                      # Container build for Render / Docker hosting (Python 3.11 + Kaleido deps)
+├── .dockerignore
 ├── .gitignore
 ├── LICENSE                         # MIT
 └── README.md
@@ -212,6 +214,13 @@ Launch the Gradio web server from the repository root:
 
 ```bash
 python app.py
+```
+
+Or run via Docker / deploy directly on **Render** (`Language: Docker` with `NVIDIA_API_KEY` set in Environment Variables):
+
+```bash
+docker build -t neuroeda .
+docker run -p 7860:7860 -e NVIDIA_API_KEY="nvapi-xxxxxxxxxxxx" neuroeda
 ```
 
 Open the local URL printed by Gradio (typically `http://127.0.0.1:7860`) and follow the flow:
