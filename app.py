@@ -26,14 +26,53 @@ warnings.filterwarnings(
 )
 
 # ── NVIDIA API Setup ─────────────────────────────────────────
-NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY  = os.environ.get("NVIDIA_API_KEY", "")
+NVIDIA_MODEL    = os.environ.get("NVIDIA_MODEL", "google/gemma-3-12b-it")
+
+# Fallback chain so retired NIM endpoints (HTTP 404/410) automatically
+# roll over to another active instruction-tuned model.
+_FALLBACK_MODELS = [
+    NVIDIA_MODEL,
+    "google/gemma-3-12b-it",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3.5-bolt-e4b",
+]
 
 # Use fallback placeholder if key is not yet set in environment to allow UI to launch
 client = OpenAI(
     base_url = NVIDIA_BASE_URL,
     api_key  = NVIDIA_API_KEY or "not_set"
 )
+
+
+def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float = 0.3) -> str:
+    """Calls NVIDIA NIM chat completions with automatic 404/410 model fallback."""
+    tried = set()
+    last_err = None
+    for model_id in _FALLBACK_MODELS:
+        if not model_id or model_id in tried:
+            continue
+        tried.add(model_id)
+        try:
+            response = client.chat.completions.create(
+                model       = model_id,
+                messages    = messages,
+                max_tokens  = max_tokens,
+                temperature = temperature,
+            )
+            content = response.choices[0].message.content
+            if content:
+                return content
+        except Exception as err:
+            err_str = str(err)
+            last_err = err
+            if "410" in err_str or "404" in err_str:
+                continue
+            raise
+    if last_err is not None:
+        raise last_err
+    raise RuntimeError("No active NVIDIA NIM model returned a response.")
 
 # ============================================================
 # STEP 1 — DATA PROFILER
@@ -389,9 +428,8 @@ Be specific. Use actual column names and numbers from the profile.
 Write in clear professional English for a business audience.
 """
 
-    response = client.chat.completions.create(
-        model    = "meta/llama-3.1-8b-instruct",
-        messages = [
+    return call_nvidia_llm(
+        messages=[
             {
                 "role": "system",
                 "content": "You are an expert data scientist who provides clear, accurate, and actionable EDA insights."
@@ -401,10 +439,9 @@ Write in clear professional English for a business audience.
                 "content": prompt
             }
         ],
-        max_tokens  = 1500,
-        temperature = 0.3
+        max_tokens=1500,
+        temperature=0.3
     )
-    return response.choices[0].message.content
 
 
 # ============================================================
@@ -462,9 +499,8 @@ Focus on CAUSAL reasoning, not just correlation.
 Use actual column names and statistics from the profile.
 """
 
-    response = client.chat.completions.create(
-        model    = "meta/llama-3.1-8b-instruct",
-        messages = [
+    return call_nvidia_llm(
+        messages=[
             {
                 "role": "system",
                 "content": "You are a senior data scientist who generates precise, testable, and business-relevant hypotheses."
@@ -474,10 +510,9 @@ Use actual column names and statistics from the profile.
                 "content": prompt
             }
         ],
-        max_tokens  = 2000,
-        temperature = 0.3
+        max_tokens=2000,
+        temperature=0.3
     )
-    return response.choices[0].message.content
 
 
 # ============================================================
@@ -1244,7 +1279,7 @@ with gr.Blocks(
 # 🤖 LLM-Powered Automated EDA Agent
 ### Upload any CSV, Excel (.xlsx/.xls), or TSV → Instant AI insights, charts & PDF report
 ---
-**Powered by:** NVIDIA API (Llama 3.1) + Plotly + Gradio  
+**Powered by:** NVIDIA NIM API + Plotly + Gradio  
 
     """)
 
