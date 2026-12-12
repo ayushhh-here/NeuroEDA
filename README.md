@@ -133,12 +133,12 @@ Plotly Express produces cleaner defaults (`plotly_white`), supports built-in `st
 | Runtime | Python 3.10+ | Standard ecosystem for data profiling, statistical analysis, and LLM tooling |
 | Web UI | Gradio (`>=4.0.0`) | Rapid interactive file upload, progress bars, tabbed gallery/exports, and instant preview callbacks without frontend boilerplate |
 | Data & Stats | Pandas + NumPy | Fast tabular ingestion, `describe()`, IQR quantiles, Fisher-Pearson skewness, and correlation matrices |
-| LLM Client | OpenAI SDK (`>=1.0.0`) + NVIDIA NIM | Connects to NVIDIA's OpenAI-compatible endpoint hosting `meta/llama-3.1-8b-instruct` |
-| Visualization | Plotly Express + `statsmodels` + `kaleido==0.2.1` | High-clarity charts, OLS regression trendlines, and reliable PNG rendering for PDF embedding |
+| LLM Client | OpenAI SDK (`>=1.0.0`) + NVIDIA NIM | Connects to NVIDIA's OpenAI-compatible endpoint (`google/gemma-3-12b-it` with Nemotron fallback) |
+| Visualization | Plotly Express (`<7.0.0`) + `statsmodels` + `kaleido==0.2.1` | High-clarity charts, OLS regression trendlines, and reliable PNG rendering for PDF embedding |
 | PDF Generation | `fpdf2` (`>=2.7.6`) | Pure-Python PDF builder with custom headers/footers, embedded charts, and structured `pdf.table()` grids |
 | Spreadsheets | `openpyxl` (`>=3.1.0`) | Enables `.xlsx` and `.xls` Excel workbook support alongside CSV and TSV |
 
-> **Note:** `kaleido` is intentionally pinned to `0.2.1` in `requirements.txt` because newer `1.x` releases changed the static image export API required by `fig.write_image()`. On Apple Silicon Macs, if `pip` hits build friction, run `pip install kaleido==0.2.1 --no-cache-dir` inside a fresh virtual environment.
+> **Note:** `kaleido` is intentionally pinned to `0.2.1` alongside `plotly<7.0.0` in `requirements.txt` because Plotly `7.x` dropped `kaleido` v0 support and `kaleido 1.x` requires a separate Chrome install. On Apple Silicon Macs, if `pip` hits build friction, run `pip install kaleido==0.2.1 --no-cache-dir` inside a fresh virtual environment.
 
 ---
 
