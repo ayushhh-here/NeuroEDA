@@ -25,17 +25,20 @@ warnings.filterwarnings(
     message=".*moved from the Blocks constructor.*"
 )
 
-# ── NVIDIA API Setup ─────────────────────────────────────────
+# ── NVIDIA / OpenAI-Compatible LLM Setup ─────────────────────
 NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY  = os.environ.get("NVIDIA_API_KEY", "")
 NVIDIA_MODEL    = os.environ.get("NVIDIA_MODEL", "google/gemma-3-12b-it")
+GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
 
-# Fallback chain so retired or strict NIM endpoints (HTTP 400/404/410)
+# Fallback chain so retired or degraded NIM endpoints (HTTP 400/404/410)
 # automatically roll over to another active instruction-tuned model.
 _FALLBACK_MODELS = [
     NVIDIA_MODEL,
     "google/gemma-3-12b-it",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "mistralai/mistral-large-4-1t-a52b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "nvidia/nemotron-3.5-bolt-e4b",
     "google/gemma-3-4b-it",
 ]
@@ -46,6 +49,11 @@ client = OpenAI(
     api_key  = NVIDIA_API_KEY or "not_set"
 )
 
+groq_client = OpenAI(
+    base_url = "https://api.groq.com/openai/v1",
+    api_key  = GROQ_API_KEY
+) if GROQ_API_KEY else None
+
 
 def _merge_system_into_user(messages: list) -> list:
     """Flattens system instructions into a single user message for strict templates."""
@@ -53,10 +61,27 @@ def _merge_system_into_user(messages: list) -> list:
     return [{"role": "user", "content": "\n\n".join(parts)}]
 
 
+def _format_api_error(err: Exception) -> str:
+    """Extracts response body/detail when OpenAI SDK only stringifies 'Error code: 400'."""
+    body = getattr(err, "body", None)
+    resp = getattr(err, "response", None)
+    detail = ""
+    if isinstance(body, dict):
+        detail = body.get("detail") or body.get("message") or str(body)
+    elif body:
+        detail = str(body)
+    elif resp is not None and getattr(resp, "text", ""):
+        detail = resp.text.strip()
+    base = str(err)
+    if detail and detail not in base:
+        return f"{base} ({detail[:220]})"
+    return base
+
+
 def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float = 0.3) -> str:
-    """Calls NVIDIA NIM chat completions with automatic 400/404/410 fallback."""
+    """Calls NVIDIA NIM chat completions with automatic 400/404/410 fallback (+ optional Groq)."""
     tried = set()
-    last_err = None
+    errors = []
     for model_id in _FALLBACK_MODELS:
         if not model_id or model_id in tried:
             continue
@@ -72,7 +97,6 @@ def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float =
             if content:
                 return content
         except Exception as err:
-            last_err = err
             status = getattr(err, "status_code", None)
             err_str = str(err)
             is_bad_req = status == 400 or "400" in err_str
@@ -91,15 +115,33 @@ def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float =
                     if content:
                         return content
                 except Exception as retry_err:
-                    last_err = retry_err
+                    errors.append(f"{model_id}: {_format_api_error(retry_err)}")
                 continue
 
             if is_gone:
+                errors.append(f"{model_id}: {_format_api_error(err)}")
                 continue
-            raise
-    if last_err is not None:
-        raise last_err
-    raise RuntimeError("No active NVIDIA NIM model returned a response.")
+
+            # For auth/rate-limit errors, try optional Groq fallback before failing
+            errors.append(f"{model_id}: {_format_api_error(err)}")
+            break
+
+    if groq_client is not None:
+        for groq_model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+            try:
+                response = groq_client.chat.completions.create(
+                    model       = groq_model,
+                    messages    = messages,
+                    max_tokens  = max_tokens,
+                    temperature = temperature,
+                )
+                content = response.choices[0].message.content
+                if content:
+                    return content
+            except Exception as g_err:
+                errors.append(f"groq/{groq_model}: {_format_api_error(g_err)}")
+
+    raise RuntimeError(" | ".join(errors) if errors else "No active LLM model returned a response.")
 
 # ============================================================
 # STEP 1 — DATA PROFILER
