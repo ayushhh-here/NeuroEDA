@@ -1546,16 +1546,6 @@ with gr.Blocks(
         ]
     )
 
-    gr.Markdown("""
----
-### 💡 Try these datasets:
-| Dataset | Link |
-|---------|------|
-| Titanic | kaggle.com/c/titanic |
-| House Prices | kaggle.com/c/house-prices-advanced-regression-techniques |
-| Netflix Shows | kaggle.com/datasets/shivamb/netflix-shows |
-    """)
-
 if __name__ == "__main__":
     is_hosted = bool(os.environ.get("SPACE_ID") or os.environ.get("PORT"))
     demo.launch(
