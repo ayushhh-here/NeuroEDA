@@ -93,64 +93,67 @@ def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float =
     """Calls NVIDIA NIM chat completions with thinking disabled + multi-model/Groq fallback."""
     tried = set()
     errors = []
-    for model_id in _FALLBACK_MODELS:
-        if not model_id or model_id in tried:
-            continue
-        tried.add(model_id)
+    if NVIDIA_API_KEY:
+        for model_id in _FALLBACK_MODELS:
+            if not model_id or model_id in tried:
+                continue
+            tried.add(model_id)
 
-        # First attempt disables reasoning/thinking tokens on Nemotron/GLM/etc.
-        # so tokens go directly into message.content instead of reasoning_content.
-        attempts = [
-            {
-                "messages": messages,
-                "max_tokens": max_tokens,
-                "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
-            },
-            {
-                "messages": messages,
-                "max_tokens": max(max_tokens, 4096),
-            },
-            {
-                "messages": _merge_system_into_user(messages),
-                "max_tokens": max(max_tokens, 3000),
-            },
-        ]
+            # First attempt disables reasoning/thinking tokens on Nemotron/GLM/etc.
+            # so tokens go directly into message.content instead of reasoning_content.
+            attempts = [
+                {
+                    "messages": messages,
+                    "max_tokens": max_tokens,
+                    "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+                },
+                {
+                    "messages": messages,
+                    "max_tokens": max(max_tokens, 4096),
+                },
+                {
+                    "messages": _merge_system_into_user(messages),
+                    "max_tokens": max(max_tokens, 3000),
+                },
+            ]
 
-        for idx, cfg in enumerate(attempts):
-            try:
-                kwargs = {
-                    "model": model_id,
-                    "messages": cfg["messages"],
-                    "max_tokens": cfg["max_tokens"],
-                    "temperature": temperature,
-                }
-                if "extra_body" in cfg:
-                    kwargs["extra_body"] = cfg["extra_body"]
+            for idx, cfg in enumerate(attempts):
+                try:
+                    kwargs = {
+                        "model": model_id,
+                        "messages": cfg["messages"],
+                        "max_tokens": cfg["max_tokens"],
+                        "temperature": temperature,
+                    }
+                    if "extra_body" in cfg:
+                        kwargs["extra_body"] = cfg["extra_body"]
 
-                response = client.chat.completions.create(**kwargs)
-                msg = response.choices[0].message
-                content = _extract_content(msg)
-                if content:
-                    return content
-                if idx == len(attempts) - 1:
-                    errors.append(f"{model_id}: empty response content")
-            except Exception as err:
-                status = getattr(err, "status_code", None)
-                err_str = str(err)
-                is_bad_req = status == 400 or "400" in err_str
-                is_gone = status in (404, 410) or "410" in err_str or "404" in err_str
+                    response = client.chat.completions.create(**kwargs)
+                    msg = response.choices[0].message
+                    content = _extract_content(msg)
+                    if content:
+                        return content
+                    if idx == len(attempts) - 1:
+                        errors.append(f"{model_id}: empty response content")
+                except Exception as err:
+                    status = getattr(err, "status_code", None)
+                    err_str = str(err)
+                    is_bad_req = status == 400 or "400" in err_str
+                    is_gone = status in (404, 410) or "410" in err_str or "404" in err_str
 
-                if is_gone or "degraded" in err_str.lower():
+                    if is_gone or "degraded" in err_str.lower():
+                        errors.append(f"{model_id}: {_format_api_error(err)}")
+                        break
+
+                    if is_bad_req:
+                        if idx == len(attempts) - 1:
+                            errors.append(f"{model_id}: {_format_api_error(err)}")
+                        continue
+
                     errors.append(f"{model_id}: {_format_api_error(err)}")
                     break
-
-                if is_bad_req:
-                    if idx == len(attempts) - 1:
-                        errors.append(f"{model_id}: {_format_api_error(err)}")
-                    continue
-
-                errors.append(f"{model_id}: {_format_api_error(err)}")
-                break
+    else:
+        errors.append("NVIDIA_API_KEY not configured")
 
     if groq_client is not None:
         for groq_model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
@@ -1258,15 +1261,34 @@ def run_eda_agent(dataset_file,
         progress(0.2, desc="Profiling data...")
         data_profile = profile_dataframe(df_clean)
 
-        stage = "generating AI insights (NVIDIA API call)"
+        stage = "generating AI insights (LLM API call)"
         progress(0.4, desc="Generating AI insights...")
-        llm_insights = generate_llm_insights(
-            data_profile, dataset_name, analysis_goal, target_col=resolved_target)
+        ai_ok = True
+        try:
+            llm_insights = generate_llm_insights(
+                data_profile, dataset_name, analysis_goal, target_col=resolved_target)
+        except Exception as llm_err:
+            ai_ok = False
+            llm_insights = (
+                "⚠️ AI insights temporarily unavailable (all configured LLM providers failed).\n"
+                f"Details: {llm_err}\n\n"
+                "Deterministic statistical profile, outlier/skewness diagnostics, charts, "
+                "and exports below were still generated completely."
+            )
 
-        stage = "generating hypotheses (NVIDIA API call)"
+        stage = "generating hypotheses (LLM API call)"
         progress(0.6, desc="Generating hypotheses...")
-        hypotheses = generate_hypotheses(
-            data_profile, llm_insights, dataset_name, analysis_goal, target_col=resolved_target)
+        if ai_ok:
+            try:
+                hypotheses = generate_hypotheses(
+                    data_profile, llm_insights, dataset_name, analysis_goal, target_col=resolved_target)
+            except Exception as hyp_err:
+                hypotheses = (
+                    "⚠️ Automated hypothesis generation temporarily unavailable.\n"
+                    f"Details: {hyp_err}"
+                )
+        else:
+            hypotheses = "⚠️ Skipped hypothesis generation because AI insights could not be reached."
 
         stage = "creating visualizations"
         progress(0.75, desc="Creating visualizations...")
