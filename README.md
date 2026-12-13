@@ -84,7 +84,7 @@ flowchart LR
 |---|---|---|
 | Instant Preview (`preview_dataset`) | Pandas + Gradio | Runs immediately on file upload — calculates rows, columns, missing-cell %, memory footprint, 0–100% Data Quality Score, 5-row raw preview, column data types accordion, and auto-populates the target column dropdown. |
 | Statistical Profiler (`profile_dataframe`) | Pandas + NumPy | Computes numeric summary stats, missing-value imputation recommendations, Tukey's IQR outlier bounds, Fisher-Pearson skewness & transform advice, top correlations, multicollinearity pairs (`|r| >= 0.80`), categorical cardinality, and duplicate counts. |
-| AI Insights & Hypotheses | OpenAI SDK + NVIDIA NIM (`google/gemma-3-12b-it` / Nemotron fallback) | Two sequential LLM calls grounded strictly in the serialized statistical profile, optional target column, and user-supplied business goal. |
+| AI Insights & Hypotheses | OpenAI SDK + NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b` / fallback) | Two sequential LLM calls grounded strictly in the serialized statistical profile, optional target column, and user-supplied business goal. |
 | Visualization Engine (`generate_visualizations`) | Plotly Express + `statsmodels` + `kaleido` | Renders up to 6 skewness-annotated histograms (with Mean/Median vertical markers), up to 4 IQR outlier boxplots, up to 3 categorical bar charts, a correlation heatmap, and a target-correlation OLS scatter plot. |
 | Report & Data Export (`generate_pdf_report`) | `fpdf2` + Python I/O | Packages everything into a styled PDF report (with wide numeric grid tables and embedded PNGs), a cleaned CSV (identifier columns dropped), and a `.md` summary file. |
 
@@ -94,7 +94,7 @@ flowchart LR
 Sending raw CSV rows directly to an LLM breaks down quickly: context limits overflow on medium datasets, token costs spike, and models routinely miscalculate means, quartiles, and correlations. By computing exact statistics in Pandas/NumPy first and injecting the serialized profile into the prompt, the LLM acts as an analytical narrator over verified numbers rather than a calculator.
 
 **Why NVIDIA NIM with automatic `404/410` model fallback?**
-NVIDIA hosts open-weight models behind an OpenAI-compatible REST endpoint (`https://integrate.api.nvidia.com/v1`), allowing the standard `openai` Python client to work by swapping `base_url` and `api_key`. Because serverless NIM endpoints rotate over time (for example, `meta/llama-3.1-8b-instruct` returning HTTP `410 Gone` after deprecation), `call_nvidia_llm()` automatically rolls over from `NVIDIA_MODEL` (`google/gemma-3-12b-it` by default) to `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3.5-bolt-e4b`. Keeping `api_key = NVIDIA_API_KEY or "not_set"` also lets the Gradio UI and offline profiler tests initialize cleanly without crashing if a developer hasn't exported a key yet.
+NVIDIA hosts open-weight models behind an OpenAI-compatible REST endpoint (`https://integrate.api.nvidia.com/v1`), allowing the standard `openai` Python client to work by swapping `base_url` and `api_key`. Because serverless NIM endpoints rotate or degrade over time (for example, `meta/llama-3.1-8b-instruct` returning HTTP `410 Gone` after deprecation), `call_nvidia_llm()` automatically rolls over from `NVIDIA_MODEL` (`nvidia/nemotron-3.5-lightning-30b-a3b` by default, with thinking tokens disabled for direct output) across active Nemotron/Mistral/GLM/Gemma models (plus optional `GROQ_API_KEY` fallback). Keeping `api_key = NVIDIA_API_KEY or "not_set"` also lets the Gradio UI and offline profiler tests initialize cleanly without crashing if a developer hasn't exported a key yet.
 
 **Why Plotly + Kaleido + `fpdf2` instead of static Matplotlib?**
 Plotly Express produces cleaner defaults (`plotly_white`), supports built-in `statsmodels` OLS trendlines for target scatter plots, and exports crisp PNGs via `kaleido==0.2.1` that `fpdf2` embeds directly alongside real `pdf.table()` grid tables.
@@ -133,7 +133,7 @@ Plotly Express produces cleaner defaults (`plotly_white`), supports built-in `st
 | Runtime | Python 3.10+ | Standard ecosystem for data profiling, statistical analysis, and LLM tooling |
 | Web UI | Gradio (`>=4.0.0`) | Rapid interactive file upload, progress bars, tabbed gallery/exports, and instant preview callbacks without frontend boilerplate |
 | Data & Stats | Pandas + NumPy | Fast tabular ingestion, `describe()`, IQR quantiles, Fisher-Pearson skewness, and correlation matrices |
-| LLM Client | OpenAI SDK (`>=1.0.0`) + NVIDIA NIM | Connects to NVIDIA's OpenAI-compatible endpoint (`google/gemma-3-12b-it` with Nemotron fallback) |
+| LLM Client | OpenAI SDK (`>=1.0.0`) + NVIDIA NIM | Connects to NVIDIA's OpenAI-compatible endpoint (`nvidia/nemotron-3.5-lightning-30b-a3b` with multi-model & Groq fallback) |
 | Visualization | Plotly Express (`<7.0.0`) + `statsmodels` + `kaleido==0.2.1` | High-clarity charts, OLS regression trendlines, and reliable PNG rendering for PDF embedding |
 | PDF Generation | `fpdf2` (`>=2.7.6`) | Pure-Python PDF builder with custom headers/footers, embedded charts, and structured `pdf.table()` grids |
 | Spreadsheets | `openpyxl` (`>=3.1.0`) | Enables `.xlsx` and `.xls` Excel workbook support alongside CSV and TSV |
@@ -203,7 +203,8 @@ $env:NVIDIA_API_KEY="nvapi-xxxxxxxxxxxx"
 | Variable | Default | Where | Purpose |
 |---|---|---|---|
 | `NVIDIA_API_KEY` | `""` (`"not_set"` fallback for UI boot) | `app.py` | Authenticates requests to NVIDIA NIM |
-| `NVIDIA_MODEL` | `google/gemma-3-12b-it` | `app.py` | Overrides the default NVIDIA NIM model ID (with automatic fallback chain) |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` | `app.py` | Overrides the default NVIDIA NIM model ID (with automatic fallback chain) |
+| `GROQ_API_KEY` | `""` (optional) | `app.py` | Optional Groq API key (`api.groq.com/openai/v1`) used as automatic fallback if NVIDIA NIM fails |
 | `GRADIO_ANALYTICS_ENABLED` | `"False"` (in CI) | `.github/workflows/ci.yml` | Disables Gradio telemetry during automated CI runs |
 | `PORT` / `GRADIO_SERVER_PORT` | `7860` | `app.py` | Port override for Hugging Face Spaces, Render, or Docker hosting |
 | `SPACE_ID` | unset locally | `app.py` | Auto-switches `server_name` to `0.0.0.0` when hosted on Hugging Face Spaces |

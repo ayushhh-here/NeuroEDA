@@ -28,19 +28,20 @@ warnings.filterwarnings(
 # ── NVIDIA / OpenAI-Compatible LLM Setup ─────────────────────
 NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY  = os.environ.get("NVIDIA_API_KEY", "")
-NVIDIA_MODEL    = os.environ.get("NVIDIA_MODEL", "google/gemma-3-12b-it")
+NVIDIA_MODEL    = os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
 
-# Fallback chain so retired or degraded NIM endpoints (HTTP 400/404/410)
+# Fallback chain so retired, restricted, or degraded NIM endpoints
 # automatically roll over to another active instruction-tuned model.
 _FALLBACK_MODELS = [
     NVIDIA_MODEL,
-    "google/gemma-3-12b-it",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "mistralai/mistral-large-4-1t-a52b",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "nvidia/nemotron-3.5-bolt-e4b",
-    "google/gemma-3-4b-it",
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "mistralai/mistral-large-4-1t-a52b",
+    "z-ai/glm-5.3-flash",
+    "minimaxai/minimax-m3.1-flash",
+    "google/gemma-3-12b-it",
 ]
 
 # Use fallback placeholder if key is not yet set in environment to allow UI to launch
@@ -61,6 +62,16 @@ def _merge_system_into_user(messages: list) -> list:
     return [{"role": "user", "content": "\n\n".join(parts)}]
 
 
+def _extract_content(msg) -> str:
+    """Extracts clean final text, stripping inline <think> tags if emitted."""
+    text = getattr(msg, "content", None) or ""
+    if text:
+        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
 def _format_api_error(err: Exception) -> str:
     """Extracts response body/detail when OpenAI SDK only stringifies 'Error code: 400'."""
     body = getattr(err, "body", None)
@@ -79,52 +90,67 @@ def _format_api_error(err: Exception) -> str:
 
 
 def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float = 0.3) -> str:
-    """Calls NVIDIA NIM chat completions with automatic 400/404/410 fallback (+ optional Groq)."""
+    """Calls NVIDIA NIM chat completions with thinking disabled + multi-model/Groq fallback."""
     tried = set()
     errors = []
     for model_id in _FALLBACK_MODELS:
         if not model_id or model_id in tried:
             continue
         tried.add(model_id)
-        try:
-            response = client.chat.completions.create(
-                model       = model_id,
-                messages    = messages,
-                max_tokens  = max_tokens,
-                temperature = temperature,
-            )
-            content = response.choices[0].message.content
-            if content:
-                return content
-        except Exception as err:
-            status = getattr(err, "status_code", None)
-            err_str = str(err)
-            is_bad_req = status == 400 or "400" in err_str
-            is_gone = status in (404, 410) or "410" in err_str or "404" in err_str
 
-            # Retry once with merged user prompt & smaller max_tokens on HTTP 400
-            if is_bad_req:
-                try:
-                    response = client.chat.completions.create(
-                        model       = model_id,
-                        messages    = _merge_system_into_user(messages),
-                        max_tokens  = min(max_tokens, 1200),
-                        temperature = temperature,
-                    )
-                    content = response.choices[0].message.content
-                    if content:
-                        return content
-                except Exception as retry_err:
-                    errors.append(f"{model_id}: {_format_api_error(retry_err)}")
-                continue
+        # First attempt disables reasoning/thinking tokens on Nemotron/GLM/etc.
+        # so tokens go directly into message.content instead of reasoning_content.
+        attempts = [
+            {
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+            },
+            {
+                "messages": messages,
+                "max_tokens": max(max_tokens, 4096),
+            },
+            {
+                "messages": _merge_system_into_user(messages),
+                "max_tokens": max(max_tokens, 3000),
+            },
+        ]
 
-            if is_gone:
+        for idx, cfg in enumerate(attempts):
+            try:
+                kwargs = {
+                    "model": model_id,
+                    "messages": cfg["messages"],
+                    "max_tokens": cfg["max_tokens"],
+                    "temperature": temperature,
+                }
+                if "extra_body" in cfg:
+                    kwargs["extra_body"] = cfg["extra_body"]
+
+                response = client.chat.completions.create(**kwargs)
+                msg = response.choices[0].message
+                content = _extract_content(msg)
+                if content:
+                    return content
+                if idx == len(attempts) - 1:
+                    errors.append(f"{model_id}: empty response content")
+            except Exception as err:
+                status = getattr(err, "status_code", None)
+                err_str = str(err)
+                is_bad_req = status == 400 or "400" in err_str
+                is_gone = status in (404, 410) or "410" in err_str or "404" in err_str
+
+                if is_gone or "degraded" in err_str.lower():
+                    errors.append(f"{model_id}: {_format_api_error(err)}")
+                    break
+
+                if is_bad_req:
+                    if idx == len(attempts) - 1:
+                        errors.append(f"{model_id}: {_format_api_error(err)}")
+                    continue
+
                 errors.append(f"{model_id}: {_format_api_error(err)}")
-                continue
-
-            # For auth/rate-limit errors, try optional Groq fallback before failing
-            errors.append(f"{model_id}: {_format_api_error(err)}")
-            break
+                break
 
     if groq_client is not None:
         for groq_model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
@@ -135,7 +161,7 @@ def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float =
                     max_tokens  = max_tokens,
                     temperature = temperature,
                 )
-                content = response.choices[0].message.content
+                content = _extract_content(response.choices[0].message)
                 if content:
                     return content
             except Exception as g_err:
