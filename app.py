@@ -30,13 +30,14 @@ NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidi
 NVIDIA_API_KEY  = os.environ.get("NVIDIA_API_KEY", "")
 NVIDIA_MODEL    = os.environ.get("NVIDIA_MODEL", "google/gemma-3-12b-it")
 
-# Fallback chain so retired NIM endpoints (HTTP 404/410) automatically
-# roll over to another active instruction-tuned model.
+# Fallback chain so retired or strict NIM endpoints (HTTP 400/404/410)
+# automatically roll over to another active instruction-tuned model.
 _FALLBACK_MODELS = [
     NVIDIA_MODEL,
     "google/gemma-3-12b-it",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3.5-bolt-e4b",
+    "google/gemma-3-4b-it",
 ]
 
 # Use fallback placeholder if key is not yet set in environment to allow UI to launch
@@ -46,8 +47,14 @@ client = OpenAI(
 )
 
 
+def _merge_system_into_user(messages: list) -> list:
+    """Flattens system instructions into a single user message for strict templates."""
+    parts = [m.get("content", "") for m in messages if m.get("content")]
+    return [{"role": "user", "content": "\n\n".join(parts)}]
+
+
 def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float = 0.3) -> str:
-    """Calls NVIDIA NIM chat completions with automatic 404/410 model fallback."""
+    """Calls NVIDIA NIM chat completions with automatic 400/404/410 fallback."""
     tried = set()
     last_err = None
     for model_id in _FALLBACK_MODELS:
@@ -65,9 +72,29 @@ def call_nvidia_llm(messages: list, max_tokens: int = 1500, temperature: float =
             if content:
                 return content
         except Exception as err:
-            err_str = str(err)
             last_err = err
-            if "410" in err_str or "404" in err_str:
+            status = getattr(err, "status_code", None)
+            err_str = str(err)
+            is_bad_req = status == 400 or "400" in err_str
+            is_gone = status in (404, 410) or "410" in err_str or "404" in err_str
+
+            # Retry once with merged user prompt & smaller max_tokens on HTTP 400
+            if is_bad_req:
+                try:
+                    response = client.chat.completions.create(
+                        model       = model_id,
+                        messages    = _merge_system_into_user(messages),
+                        max_tokens  = min(max_tokens, 1200),
+                        temperature = temperature,
+                    )
+                    content = response.choices[0].message.content
+                    if content:
+                        return content
+                except Exception as retry_err:
+                    last_err = retry_err
+                continue
+
+            if is_gone:
                 continue
             raise
     if last_err is not None:
@@ -347,10 +374,13 @@ def profile_dataframe(df: pd.DataFrame) -> str:
     # Categorical insights
     profile.append("\n=== CATEGORICAL COLUMN INSIGHTS ===")
     cat_cols = df.select_dtypes(
-        include=["object", "category"]).columns.tolist()
+        include=["object", "category", "string"]).columns.tolist()
     for col in cat_cols:
         unique_vals = df[col].nunique()
-        top_vals    = df[col].value_counts().head(5).to_dict()
+        top_vals    = {
+            str(k)[:40]: int(v)
+            for k, v in df[col].value_counts().head(5).items()
+        }
         profile.append(f"\n  Column   : {col}")
         profile.append(f"  Unique   : {unique_vals}")
         profile.append(f"  Top 5    : {top_vals}")
@@ -398,7 +428,7 @@ Below is a complete statistical profile of the '{dataset_name}' dataset.
 {goal_instruction}
 Analyze it carefully and provide insights in this structure:
 
-{data_profile}
+{data_profile[:9000]}
 
 1. DATASET SUMMARY
    - What kind of data is this?
@@ -477,10 +507,10 @@ Prioritize generating hypotheses that explain or predict variation in this targe
 You are a senior Data Scientist analyzing the '{dataset_name}' dataset.
 
 DATASET PROFILE:
-{data_profile}
+{data_profile[:6000]}
 
 INITIAL INSIGHTS:
-{llm_insights}
+{llm_insights[:3500]}
 {target_instruction}
 {goal_instruction}
 Generate exactly 5 testable business hypotheses.
@@ -510,7 +540,7 @@ Use actual column names and statistics from the profile.
                 "content": prompt
             }
         ],
-        max_tokens=2000,
+        max_tokens=1500,
         temperature=0.3
     )
 
@@ -545,7 +575,7 @@ def generate_visualizations(df: pd.DataFrame,
     numeric_cols = df.select_dtypes(
         include=[np.number]).columns.tolist()
     cat_cols     = df.select_dtypes(
-        include=["object", "category"]).columns.tolist()
+        include=["object", "category", "string"]).columns.tolist()
 
     # Detect target column — user-selected or auto-detected case-insensitively
     target = None
